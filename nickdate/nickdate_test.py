@@ -58,6 +58,16 @@ def extract_nickdate(url):
         title = ""
 
         # -------------------------
+        # 제목
+        # -------------------------
+        # 말머리([리뷰🔍] 등)는 빼고 제목(span.title_subject)만 쓴다
+
+        title_tag = head.select_one("span.title_subject")
+
+        if title_tag:
+            title = title_tag.get_text(strip=True)
+
+        # -------------------------
         # 작성자
         # -------------------------
         # data-uid(고정닉/아이디)가 있으면 그것을, 없으면 data-ip(유동)를 붙인다
@@ -94,17 +104,6 @@ def extract_nickdate(url):
                 raw_date.replace("-", ". ")
             )
 
-        # -------------------------
-        # 제목
-        # -------------------------
-        # 말머리([일반] 등)는 span.title_headtext에 따로 있으므로
-        # 순수 제목인 span.title_subject만 가져온다
-
-        title_tag = head.select_one("span.title_subject")
-
-        if title_tag:
-            title = title_tag.get_text(strip=True)
-
         # 한 글당 한 줄로 요약 (스레드 여러 개가 동시에 돌아도 URL로 구분된다)
         print(
             f"[결과] {url} : 날짜={date}, 작성자={author}, 제목={title}, "
@@ -113,9 +112,8 @@ def extract_nickdate(url):
             flush=True
         )
 
-        # HTML은 받았지만 날짜 또는 작성자 추출 실패
-        # (제목은 보조 정보라 비어 있어도 실패로 보지 않는다)
-        if not date or not author:
+        # HTML은 받았지만 날짜/작성자/제목 중 하나라도 추출 실패
+        if not date or not author or not title:
             return {
                 "date": "",
                 "author": "",

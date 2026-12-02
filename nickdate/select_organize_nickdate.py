@@ -32,9 +32,9 @@ worksheet = spreadsheet.worksheet(
 # 1~4행은 헤더/설정용이라 실제 데이터는 5행부터 시작
 start_row = 5
 
-# C열(URL), F열(날짜), G열(작성자)를 API 한 번(batch_get)으로 읽는다.
+# C열(URL), F열(날짜), G열(작성자), L열(제목)을 API 한 번(batch_get)으로 읽는다.
 # 행 번호 = 리스트 인덱스 + 1 이 되도록 1행부터 읽는다
-raw_columns = worksheet.batch_get(["C1:C", "F1:F", "G1:G"])
+raw_columns = worksheet.batch_get(["C1:C", "F1:F", "G1:G", "L1:L"])
 
 
 def flatten(values):
@@ -43,7 +43,7 @@ def flatten(values):
     return [row[0] if row else "" for row in values]
 
 
-urls, dates, authors = (flatten(values) for values in raw_columns)
+urls, dates, authors, titles = (flatten(values) for values in raw_columns)
 
 # gspread가 뒷부분 빈 셀은 반환하지 않으므로 urls 길이에 맞춰 채운다
 while len(dates) < len(urls):
@@ -52,8 +52,16 @@ while len(dates) < len(urls):
 while len(authors) < len(urls):
     authors.append("")
 
+while len(titles) < len(urls):
+    titles.append("")
+
 target_urls = []
 target_rows = []
+
+# 날짜/작성자는 이미 있고 제목만 비어 있는 행
+# (제목 기능을 추가하기 전에 크롤링된 행들). 이 행들은 끝내 실패해도
+# 이미 채워진 날짜/작성자를 "retry"로 덮어쓰지 않고 그대로 둔다.
+title_only_rows = set()
 
 for row in range(start_row, len(urls) + 1):
 
@@ -61,6 +69,7 @@ for row in range(start_row, len(urls) + 1):
 
     date = dates[row - 1] if row - 1 < len(dates) else ""
     author = authors[row - 1] if row - 1 < len(authors) else ""
+    title = titles[row - 1] if row - 1 < len(titles) else ""
 
     if not url:
         continue
@@ -78,6 +87,12 @@ for row in range(start_row, len(urls) + 1):
     if date == "" or author == "":
         target_urls.append(url)
         target_rows.append(row)
+
+    # 날짜/작성자는 있지만 제목이 없는 경우 (제목만 채우러 간다)
+    elif title.strip() == "":
+        target_urls.append(url)
+        target_rows.append(row)
+        title_only_rows.add(row)
 
 print("크롤링 대상 개수 :", len(target_urls))
 
@@ -123,9 +138,10 @@ while pending_urls and current_try < MAX_RETRIES:
             authors[row - 1] = ""
             continue
 
-        if result["date"] and result["author"]:
+        if result["date"] and result["author"] and result["title"]:
             dates[row - 1] = result["date"]
             authors[row - 1] = result["author"]
+            titles[row - 1] = result["title"]
             continue
 
         print(f"재시도 대상 : {url}")
@@ -151,6 +167,18 @@ while pending_urls and current_try < MAX_RETRIES:
 # 3번 시도 후에도 실패하면 retry 기록
 # ---------------------------------------------
 
+# 제목만 채우러 갔던 행은 기존 날짜/작성자를 그대로 두고, 실패로 치지 않는다
+# (제목 칸이 비어 있으므로 다음 실행 때 다시 시도된다)
+title_only_failed = [row for row in pending_rows if row in title_only_rows]
+pending_rows = [row for row in pending_rows if row not in title_only_rows]
+
+if title_only_failed:
+    print(
+        f"[알림] 제목만 가져오지 못한 {len(title_only_failed)}개 행은 "
+        f"기존 값을 유지합니다: {title_only_failed}",
+        flush=True
+    )
+
 for row in pending_rows:
     dates[row - 1] = "retry"
     authors[row - 1] = ""
@@ -163,8 +191,9 @@ sheet_start = time.time()
 
 date_values = [[d] for d in dates[start_row - 1:]]
 author_values = [[a] for a in authors[start_row - 1:]]
+title_values = [[t] for t in titles[start_row - 1:]]
 
-# F열, G열을 API 한 번(batch_update)으로 쓴다 (update와 마찬가지로 값을 그대로 저장)
+# F열, G열, L열을 API 한 번(batch_update)으로 쓴다 (update와 마찬가지로 값을 그대로 저장)
 updates = []
 
 if date_values:
@@ -177,6 +206,12 @@ if author_values:
     updates.append({
         "range": f"G{start_row}:G{start_row + len(author_values) - 1}",
         "values": author_values
+    })
+
+if title_values:
+    updates.append({
+        "range": f"L{start_row}:L{start_row + len(title_values) - 1}",
+        "values": title_values
     })
 
 if updates:
